@@ -53,6 +53,11 @@
             android:name=".ui.settings.MainActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".ui.settings.StravaSignIn"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
         <!-- The launcher entry keeps its original name, so home-screen shortcuts made with
              earlier versions keep working. -->
         <activity-alias

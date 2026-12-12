@@ -459,11 +459,13 @@ class SkinService : LifecycleService(), SavedStateRegistryOwner {
         val margin = (1.3f * unit).roundToInt()
         val barHeight = (5.2f * unit).roundToInt()
         addSummary(composeView {
+            val strava by StravaSync.status.collectAsState()
             WorkoutCompleteBar(
                 detailsOpen,
                 onDetails = { detailsOpen = !detailsOpen; panelOpen = true; showSummary(finished) },
                 onDone = SettingsStore::dismissSummary,
                 s = rememberScale(),
+                strava = strava[finished.ride.startedAt],
             )
         }, baseParams().apply { width = LayoutParams.MATCH_PARENT; gravity = Gravity.TOP })
         if (detailsOpen) {

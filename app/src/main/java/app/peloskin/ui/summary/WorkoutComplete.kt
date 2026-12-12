@@ -50,6 +50,7 @@ import app.peloskin.domain.PersonalRecords
 import app.peloskin.domain.PowerZones
 import app.peloskin.domain.RideDetail
 import app.peloskin.domain.Units
+import app.peloskin.domain.UploadStatus
 import app.peloskin.ui.overlay.Band
 import app.peloskin.ui.overlay.Dim
 import app.peloskin.ui.overlay.Down
@@ -91,7 +92,7 @@ private val Check = Color(0xFF3FD28B)
  * buttons for the details page and closing.
  */
 @Composable
-fun WorkoutCompleteBar(detailsOpen: Boolean, onDetails: () -> Unit, onDone: () -> Unit, s: Scale) {
+fun WorkoutCompleteBar(detailsOpen: Boolean, onDetails: () -> Unit, onDone: () -> Unit, s: Scale, strava: UploadStatus? = null) {
     Row(
         Modifier.fillMaxWidth().height(s.dp(5.2f))
             .background(Brush.verticalGradient(listOf(Color(0xEB121826), Color(0xB3121826)))),
@@ -113,8 +114,34 @@ fun WorkoutCompleteBar(detailsOpen: Boolean, onDetails: () -> Unit, onDone: () -
             Spacer(Modifier.width(s.dp(0.8f)))
             Pill("Done", chevron = false, s = s, onClick = onDone)
         }
-        Spacer(Modifier.width(s.dp(15.3f)))
+        Row(
+            Modifier.width(s.dp(15.3f)).padding(end = s.dp(1.3f)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+        ) {
+            strava?.let { StravaStatus(it, s) }
+        }
     }
+}
+
+/** How the ride's Strava upload is going, at the right of the bar. */
+@Composable
+private fun StravaStatus(status: UploadStatus, s: Scale) {
+    val text = when (status) {
+        UploadStatus.Uploading -> "Sending to Strava…"
+        is UploadStatus.Done -> "On Strava"
+        is UploadStatus.Waiting -> "Strava: ${status.why.lowercase()}, will retry"
+        is UploadStatus.Skipped -> "Not sent to Strava · ${status.reason}"
+        is UploadStatus.Failed -> if ("Strava" in status.message) status.message else "Strava: ${status.message}"
+    }
+    if (status is UploadStatus.Done) {
+        CheckCircle(s, Modifier.size(s.dp(1.3f)))
+        Spacer(Modifier.width(s.dp(0.5f)))
+    }
+    Text(
+        text, color = if (status is UploadStatus.Failed) Color(0xFFFF8A80) else Ink, maxLines = 2, textAlign = TextAlign.End,
+        style = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = s.sp(0.72f)),
+    )
 }
 
 @Composable

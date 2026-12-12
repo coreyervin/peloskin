@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,17 +63,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,6 +93,9 @@ import app.peloskin.data.hr.HeartRateLink
 import app.peloskin.data.store.FinishedRide
 import app.peloskin.data.store.RiderPhotos
 import app.peloskin.data.store.SettingsStore
+import app.peloskin.data.strava.StravaApp
+import app.peloskin.data.strava.StravaStore
+import app.peloskin.data.strava.StravaSync
 import app.peloskin.domain.CompactEdge
 import app.peloskin.domain.CompactMetric
 import app.peloskin.domain.Ftp
@@ -99,6 +107,9 @@ import app.peloskin.domain.Profile
 import app.peloskin.domain.RideSummary
 import app.peloskin.domain.Settings
 import app.peloskin.domain.SkinMode
+import app.peloskin.domain.StravaPrefs
+import app.peloskin.domain.StravaRules
+import app.peloskin.domain.StravaVisibility
 import app.peloskin.domain.Units
 import app.peloskin.ui.overlay.Figtree
 import app.peloskin.ui.overlay.HeartIcon
@@ -107,8 +118,8 @@ import app.peloskin.ui.overlay.RiderBadge
 import app.peloskin.ui.overlay.SkinService
 import app.peloskin.ui.overlay.badgeFor
 import app.peloskin.ui.overlay.rememberRiderPhotos
-import app.peloskin.ui.overlay.riderColor
 import app.peloskin.ui.overlay.rememberScale
+import app.peloskin.ui.overlay.riderColor
 import app.peloskin.ui.summary.WorkoutDetailsSheet
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -257,6 +268,7 @@ class MainActivity : ComponentActivity() {
                     Section("Layout", Modifier.weight(1f).fillMaxHeight()) { LayoutSettings(settings) }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         Section("On the bike") { BikeSettings(settings) }
+                        Section("Strava app") { StravaAppSettings() }
                         Section("Backup") { BackupSettings() }
                     }
                 }
@@ -377,6 +389,8 @@ class MainActivity : ComponentActivity() {
             Divider()
             HeartRateSection(rider, active = rider.id == settings.active.id)
             Divider()
+            StravaSection(rider)
+            Divider()
             Row(Modifier.height(IntrinsicSize.Min)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SubHeading("FTP")
@@ -465,6 +479,127 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun pct(max: Int, percent: Int) = max * percent / 100
+
+    // -------------------------------------------------------------- Strava
+
+    /** The rider's Strava connection and what gets sent. Their rides upload when they end. */
+    @Composable
+    private fun StravaSection(rider: Profile) {
+        val links by StravaStore.links.collectAsState()
+        val app by StravaStore.app.collectAsState()
+        val link = links[rider.id]
+        val prefs = rider.strava
+        val set = { p: StravaPrefs -> SettingsStore.setStravaPrefs(rider.id, p) }
+        Row(Modifier.height(IntrinsicSize.Min)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SubHeading("Strava")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(link?.let { "Connected as ${it.athleteName}" } ?: "Not connected", color = Ink, style = bodyStyle)
+                        Text(
+                            when {
+                                link != null -> "Rides go to Strava when they end."
+                                app == null -> "Add your Strava app under Skin settings first."
+                                else -> "Connect to send ${rider.name}'s rides to Strava when they end."
+                            },
+                            color = Muted, style = smallStyle,
+                        )
+                    }
+                    if (link != null) {
+                        GhostButton(onClick = {
+                            lifecycleScope.launch(Dispatchers.IO) { StravaSync.client().revoke(rider.id) }
+                        }) { Text("Disconnect") }
+                    } else {
+                        PrimaryButton(enabled = app != null, onClick = {
+                            startActivity(Intent(this@MainActivity, StravaSignIn::class.java).putExtra(StravaSignIn.ProfileId, rider.id))
+                        }) { Text("Connect Strava") }
+                    }
+                }
+                Field("Who sees rides") {
+                    Choice(StravaVisibility.values().map { it to it.label }, prefs.visibility) { set(prefs.copy(visibility = it)) }
+                }
+                Text("Everyone follows your Strava privacy settings.", color = Muted, style = smallStyle)
+            }
+            Box(Modifier.padding(horizontal = 24.dp).width(1.dp).fillMaxHeight().background(Line))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SubHeading("Short rides")
+                Toggle("Skip short rides", prefs.skipShort) { set(prefs.copy(skipShort = it)) }
+                if (prefs.skipShort) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Shorter than", color = Ink, style = bodyStyle, modifier = Modifier.weight(1f))
+                        StepButton(plus = false, enabled = prefs.minMinutes > StravaRules.MinMinutesRange.first) {
+                            set(prefs.copy(minMinutes = prefs.minMinutes - 1))
+                        }
+                        Text("${prefs.minMinutes} min", color = Ink, style = bodyStyle, textAlign = TextAlign.Center,
+                            modifier = Modifier.width(72.dp))
+                        StepButton(plus = true, enabled = prefs.minMinutes < StravaRules.MinMinutesRange.last) {
+                            set(prefs.copy(minMinutes = prefs.minMinutes + 1))
+                        }
+                    }
+                }
+                Text(
+                    if (prefs.skipShort) "A quick spin under ${prefs.minMinutes} min stays off Strava."
+                    else "Every saved ride goes to Strava.",
+                    color = Muted, style = smallStyle,
+                )
+            }
+        }
+    }
+
+    /** Round − or + button, drawn rather than typed. */
+    @Composable
+    private fun StepButton(plus: Boolean, enabled: Boolean, onClick: () -> Unit) {
+        val color = if (enabled) Ink else Line
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).border(1.dp, color, CircleShape).clickable(enabled = enabled, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.size(12.dp)) {
+                val w = 2.dp.toPx()
+                drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), w, StrokeCap.Round)
+                if (plus) drawLine(color, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), w, StrokeCap.Round)
+            }
+        }
+    }
+
+    /** The Strava API app every rider signs in through. It stays on this tablet, out of the backup. */
+    @Composable
+    private fun StravaAppSettings() {
+        val app by StravaStore.app.collectAsState()
+        var id by remember(app) { mutableStateOf(app?.clientId ?: "") }
+        var secret by remember(app) { mutableStateOf(app?.clientSecret ?: "") }
+        val focus = LocalFocusManager.current
+        Text(
+            if (app == null) "Riders connect to Strava through your own Strava API app." else "Saved. Riders can connect from their card.",
+            color = Ink, style = bodyStyle,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+                value = id,
+                onValueChange = { v -> id = v.filter(Char::isDigit).take(12) },
+                label = { Text("Client ID") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                colors = fieldColors(),
+                modifier = Modifier.width(140.dp),
+            )
+            OutlinedTextField(
+                value = secret,
+                onValueChange = { v -> secret = v.trim().take(64) },
+                label = { Text("Client secret") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                colors = fieldColors(),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        GhostButton(onClick = {
+            StravaStore.setApp(if (id.isBlank() || secret.isBlank()) null else StravaApp(id, secret))
+            focus.clearFocus()
+        }) { Text("Save") }
+        Text("Create an app at strava.com/settings/api with callback domain localhost.", color = Muted, style = smallStyle)
+    }
 
     /** Nearby heart rate monitors to pick from, like pairing one in the Peloton app. */
     @Composable
