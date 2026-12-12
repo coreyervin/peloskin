@@ -12,6 +12,9 @@ import app.peloskin.domain.Records
 import app.peloskin.domain.RideSummary
 import app.peloskin.domain.Settings
 import app.peloskin.domain.SkinMode
+import app.peloskin.domain.StravaPrefs
+import app.peloskin.domain.StravaRules
+import app.peloskin.domain.StravaVisibility
 import app.peloskin.domain.Units
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,6 +72,11 @@ object SettingsJson {
         })
         p.heartRateMonitor?.let { put("heartRateMonitor", JSONObject().put("address", it.address).put("name", it.name)) }
         p.maxHr?.let { put("maxHr", it) }
+        put("strava", JSONObject().apply {
+            put("skipShort", p.strava.skipShort)
+            put("minMinutes", p.strava.minMinutes)
+            put("visibility", p.strava.visibility.name)
+        })
         put("lifetime", JSONObject().apply {
             put("rides", p.lifetime.rides)
             put("seconds", p.lifetime.seconds)
@@ -105,6 +113,13 @@ object SettingsJson {
                 m.optString("address").takeIf { it.isNotEmpty() }?.let { HeartRateMonitor(it, m.optString("name")) }
             },
             maxHr = if (o.has("maxHr")) o.getInt("maxHr").takeIf { it in 100..240 } else null,
+            strava = o.optJSONObject("strava")?.let { st ->
+                StravaPrefs(
+                    skipShort = st.optBoolean("skipShort", true),
+                    minMinutes = st.optInt("minMinutes", 5).takeIf { it in StravaRules.MinMinutesRange } ?: 5,
+                    visibility = enumOrNull<StravaVisibility>(st.optString("visibility")) ?: StravaVisibility.Everyone,
+                )
+            } ?: StravaPrefs(),
         )
     }
 

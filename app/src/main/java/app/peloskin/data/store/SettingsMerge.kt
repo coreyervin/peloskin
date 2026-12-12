@@ -5,6 +5,7 @@ import app.peloskin.domain.Profile
 import app.peloskin.domain.Record
 import app.peloskin.domain.Records
 import app.peloskin.domain.Settings
+import app.peloskin.domain.StravaPrefs
 
 /** Combines the app's own settings with a backup found later, without losing either. */
 object SettingsMerge {
@@ -45,6 +46,7 @@ object SettingsMerge {
             rides = rides, records = records, lifetime = lifetime,
             heartRateMonitor = local.heartRateMonitor ?: backup.heartRateMonitor,
             maxHr = local.maxHr ?: backup.maxHr,
+            strava = if (local.strava == StravaPrefs()) backup.strava else local.strava,
         )
         val backupFtpIsNewer = backup.ftp != null && (local.ftp == null || backup.ftpSetAt > local.ftpSetAt)
         return if (backupFtpIsNewer) {

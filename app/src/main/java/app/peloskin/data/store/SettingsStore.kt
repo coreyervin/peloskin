@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.util.Log
 import androidx.core.util.AtomicFile
+import app.peloskin.data.strava.StravaStore
 import app.peloskin.domain.Ftp
 import app.peloskin.domain.FtpSource
 import app.peloskin.domain.HeartRateMonitor
@@ -16,6 +17,8 @@ import app.peloskin.domain.RideCheckpoint
 import app.peloskin.domain.RideDetail
 import app.peloskin.domain.RideSummary
 import app.peloskin.domain.Settings
+import app.peloskin.domain.StravaPrefs
+import app.peloskin.domain.StravaRules
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -110,6 +113,7 @@ object SettingsStore {
         haveLocal = local != null
         _settings.value = local ?: Settings()
         RiderPhotos.init(appContext)
+        StravaStore.init(appContext)
         checkBackup()
     }
 
@@ -221,6 +225,7 @@ object SettingsStore {
         }
         io.execute { pruneDetails() }
         RiderPhotos.prune(_settings.value.profiles.map { it.id }.toSet())
+        if (_settings.value.profiles.none { it.id == id }) StravaStore.setLink(id, null)
     }
 
     // ------------------------------------------------------------- heart rate
@@ -232,6 +237,13 @@ object SettingsStore {
 
     fun setMaxHr(profileId: String, maxHr: Int?) = update { s ->
         s.copy(profiles = s.profiles.map { if (it.id == profileId) it.copy(maxHr = maxHr?.takeIf { m -> m in 100..240 }) else it })
+    }
+
+    // ----------------------------------------------------------------- Strava
+
+    fun setStravaPrefs(profileId: String, prefs: StravaPrefs) = update { s ->
+        val clean = prefs.copy(minMinutes = prefs.minMinutes.coerceIn(StravaRules.MinMinutesRange))
+        s.copy(profiles = s.profiles.map { if (it.id == profileId) it.copy(strava = clean) else it })
     }
 
     // ------------------------------------------------------------- FTP & rides
@@ -273,7 +285,7 @@ object SettingsStore {
 
     /** Shows a demo ride's summary without saving anything. */
     fun showDemoSummary(ride: RideSummary, detail: RideDetail) {
-        _lastFinished.value = FinishedRide("demo", "Demo ride", ride, detail, previous = null, newRecords = emptyList(), newFtp = null)
+        _lastFinished.value = FinishedRide(StravaRules.DemoProfileId, "Demo ride", ride, detail, previous = null, newRecords = emptyList(), newFtp = null)
     }
 
     /** A ride's graph, from the app's own copy or the backup. */

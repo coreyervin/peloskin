@@ -17,6 +17,7 @@ data class Profile(
     val heartRateMonitor: HeartRateMonitor? = null,
     /** For heart rate zones. */
     val maxHr: Int? = null,
+    val strava: StravaPrefs = StravaPrefs(),
 ) {
     /** One or two letters for the rider's bubble: "Corey" → "C", "Jess Smith" → "JS". */
     val initials: String
