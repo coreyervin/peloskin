@@ -124,22 +124,28 @@ fun WorkoutCompleteBar(detailsOpen: Boolean, onDetails: () -> Unit, onDone: () -
     }
 }
 
+/** The words for [status]; messages that don't say "Strava" get it in front. */
+internal fun stravaStatusText(status: UploadStatus): String {
+    fun aboutStrava(message: String) =
+        if ("Strava" in message) message else "Strava: ${message.replaceFirstChar { it.lowercase() }}"
+    return when (status) {
+        UploadStatus.Uploading -> "Sending to Strava…"
+        is UploadStatus.Done -> "On Strava"
+        is UploadStatus.Waiting -> aboutStrava(status.why) + ", will retry"
+        is UploadStatus.Skipped -> "Not sent to Strava · ${status.reason}"
+        is UploadStatus.Failed -> aboutStrava(status.message)
+    }
+}
+
 /** How the ride's Strava upload is going, at the right of the bar. */
 @Composable
 private fun StravaStatus(status: UploadStatus, s: Scale) {
-    val text = when (status) {
-        UploadStatus.Uploading -> "Sending to Strava…"
-        is UploadStatus.Done -> "On Strava"
-        is UploadStatus.Waiting -> "Strava: ${status.why.lowercase()}, will retry"
-        is UploadStatus.Skipped -> "Not sent to Strava · ${status.reason}"
-        is UploadStatus.Failed -> if ("Strava" in status.message) status.message else "Strava: ${status.message}"
-    }
     if (status is UploadStatus.Done) {
         CheckCircle(s, Modifier.size(s.dp(1.3f)))
         Spacer(Modifier.width(s.dp(0.5f)))
     }
     Text(
-        text, color = if (status is UploadStatus.Failed) Color(0xFFFF8A80) else Ink, maxLines = 2, textAlign = TextAlign.End,
+        stravaStatusText(status), color = if (status is UploadStatus.Failed) Color(0xFFFF8A80) else Ink, maxLines = 2, textAlign = TextAlign.End,
         style = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = s.sp(0.72f)),
     )
 }

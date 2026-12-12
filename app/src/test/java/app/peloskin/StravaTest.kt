@@ -22,6 +22,8 @@ import app.peloskin.domain.QueuedUpload
 import app.peloskin.domain.UploadDecision
 import app.peloskin.domain.UploadQueue
 import app.peloskin.domain.UploadResult
+import app.peloskin.domain.UploadStatus
+import app.peloskin.ui.summary.stravaStatusText
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -321,5 +323,15 @@ class StravaTest {
         val items = listOf(item, QueuedUpload("rider-2", 2_000L, attempts = 3, uploadId = 77L, nextTryAt = 9_000L))
         assertEquals(items, UploadQueueJson.decode(UploadQueueJson.encode(items)))
         assertEquals(emptyList<QueuedUpload>(), UploadQueueJson.decode("not json"))
+    }
+
+    @Test fun statusTextReadsNaturally() {
+        assertEquals("Sending to Strava…", stravaStatusText(UploadStatus.Uploading))
+        assertEquals("On Strava", stravaStatusText(UploadStatus.Done(1)))
+        assertEquals("Strava is busy, will retry", stravaStatusText(UploadStatus.Waiting("Strava is busy")))
+        assertEquals("Strava: no internet, will retry", stravaStatusText(UploadStatus.Waiting("No internet")))
+        assertEquals("Not sent to Strava · Under 5 min", stravaStatusText(UploadStatus.Skipped("Under 5 min")))
+        assertEquals("Reconnect Strava", stravaStatusText(UploadStatus.Failed("Reconnect Strava")))
+        assertEquals("Strava: ride data is gone", stravaStatusText(UploadStatus.Failed("Ride data is gone")))
     }
 }
