@@ -22,6 +22,8 @@ import android.os.ParcelUuid
 import android.util.Log
 import app.peloskin.domain.HeartRateMeasurement
 import app.peloskin.domain.HeartRateMonitor
+import app.peloskin.domain.MonitorRoute
+import app.peloskin.domain.MonitorRouting
 import java.util.UUID
 import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
@@ -59,8 +61,8 @@ object HeartRateLink {
         val problem: String? = null,
     )
 
-    /** A monitor found while pairing. */
-    data class Found(val address: String, val name: String, val rssi: Int)
+    /** A monitor found while pairing. [rssi] is null for one already connected to the tablet. */
+    data class Found(val address: String, val name: String, val rssi: Int?)
 
     /** A pretend monitor for the demo ride, on devices that aren't a Peloton. */
     val Demo = HeartRateMonitor("demo", "Demo heart rate monitor")
@@ -86,6 +88,14 @@ object HeartRateLink {
 
     private val adapter: BluetoothAdapter?
         get() = appContext.getSystemService(BluetoothManager::class.java)?.adapter
+
+    /** Devices another app (usually Peloton's) is connected to right now. */
+    @SuppressLint("MissingPermission")
+    private fun connectedDevices(): List<BluetoothDevice> =
+        if (!canConnect()) emptyList()
+        else runCatching {
+            appContext.getSystemService(BluetoothManager::class.java)?.getConnectedDevices(BluetoothProfile.GATT)
+        }.getOrNull().orEmpty()
 
     /** Permissions to ask for before scanning. On Android 11 and older that's location. */
     fun permissions(): Array<String> =
@@ -115,12 +125,20 @@ object HeartRateLink {
 
     // ------------------------------------------------------------------ pairing
 
-    /** Heart rate monitors nearby, strongest signal first, until the flow is cancelled. */
+    /**
+     * Heart rate monitors nearby, strongest signal first, until the flow is cancelled. Devices
+     * already connected to the tablet come first: a strap the Peloton app is using doesn't
+     * advertise, so a scan alone would miss it.
+     */
     @SuppressLint("MissingPermission")
     fun scan(includeDemo: Boolean = false): Flow<List<Found>> = callbackFlow {
         val found = linkedMapOf<String, Found>()
         if (includeDemo) found[Demo.address] = Found(Demo.address, Demo.name, -40)
-        trySend(found.values.toList())
+        if (canConnect()) connectedDevices().forEach { d ->
+            found[d.address] = Found(d.address, d.name ?: "Heart rate monitor", null)
+        }
+        fun sorted() = found.values.sortedByDescending { it.rssi ?: Int.MAX_VALUE }
+        trySend(sorted())
         val scanner = adapter?.bluetoothLeScanner
         if (scanner == null || scanProblem() != null) {
             awaitClose { }
@@ -129,8 +147,9 @@ object HeartRateLink {
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val name = result.scanRecord?.deviceName ?: result.device.name ?: "Heart rate monitor"
+                if (found[result.device.address]?.rssi == null && result.device.address in found) return
                 found[result.device.address] = Found(result.device.address, name, result.rssi)
-                trySend(found.values.sortedByDescending { it.rssi })
+                trySend(sorted())
             }
 
             override fun onScanFailed(errorCode: Int) {
@@ -188,14 +207,17 @@ object HeartRateLink {
     @SuppressLint("MissingPermission")
     private suspend fun connectOnce(monitor: HeartRateMonitor) {
         val bt = adapter ?: return
-        // With scan permission, look for this exact monitor first: connecting to a monitor
-        // that's advertising is quick and reliable. Without it, let Android wait for it.
-        val scanning = canScan()
-        val device: BluetoothDevice = if (scanning) {
-            findNearby(monitor.address) ?: return
-        } else {
-            bt.getRemoteDevice(monitor.address)
+        // If another app already has the monitor, join its link. Otherwise, with scan
+        // permission, look for this exact monitor first: connecting to a monitor that's
+        // advertising is quick and reliable. Without it, let Android wait for it.
+        val connected = connectedDevices().map { it.address }.toSet()
+        val route = MonitorRouting.route(monitor.address, connected, canScan())
+        Log.i(Tag, "Heart rate monitor route: $route")
+        val device: BluetoothDevice = when (route) {
+            MonitorRoute.Scan -> findNearby(monitor.address) ?: return
+            MonitorRoute.Shared, MonitorRoute.Wait -> bt.getRemoteDevice(monitor.address)
         }
+        val waitForIt = route == MonitorRoute.Wait
         val events = Channel<Event>(Channel.UNLIMITED)
         val callback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
@@ -216,10 +238,10 @@ object HeartRateLink {
                 if (c.uuid == Measurement) events.trySend(Event.Beat(HeartRateMeasurement.bpm(value)))
             }
         }
-        val gatt = device.connectGatt(appContext, !scanning, callback, BluetoothDevice.TRANSPORT_LE) ?: return
+        val gatt = device.connectGatt(appContext, waitForIt, callback, BluetoothDevice.TRANSPORT_LE) ?: return
         try {
-            // A monitor that was just seen should connect within seconds.
-            val first = if (scanning) withTimeoutOrNull(20_000) { events.receive() } else events.receive()
+            // A monitor that was just seen, or is already connected, should connect within seconds.
+            val first = if (waitForIt) events.receive() else withTimeoutOrNull(20_000) { events.receive() }
             if (first != Event.Connected) return
             gatt.discoverServices()
             var lastBeat = 0L
@@ -240,6 +262,7 @@ object HeartRateLink {
                 }
             }
         } finally {
+            // Only ends PeloSkin's own connection: Android keeps the link up while another app uses it.
             runCatching { gatt.disconnect(); gatt.close() }
         }
     }

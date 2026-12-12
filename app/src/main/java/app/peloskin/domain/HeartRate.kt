@@ -5,6 +5,28 @@ import kotlin.math.roundToInt
 /** A rider's Bluetooth heart rate monitor, remembered so PeloSkin can find it again. */
 data class HeartRateMonitor(val address: String, val name: String)
 
+/** How to reach a rider's monitor. */
+enum class MonitorRoute {
+    /** Another app on the tablet (usually Peloton's) already has it: join that link. */
+    Shared,
+    /** Look for it advertising, then connect. */
+    Scan,
+    /** Without scan permission, let Android connect whenever it turns up. */
+    Wait,
+}
+
+object MonitorRouting {
+    /**
+     * Straps stop advertising once something is connected to them, so a strap that's already
+     * connected to the tablet can't be found by scanning; it's used through the existing link.
+     */
+    fun route(address: String, connected: Set<String>, canScan: Boolean): MonitorRoute = when {
+        address in connected -> MonitorRoute.Shared
+        canScan -> MonitorRoute.Scan
+        else -> MonitorRoute.Wait
+    }
+}
+
 object HeartRateZones {
     /** Upper bound of zones 1–4 as a fraction of max heart rate (Peloton's heart rate zones). */
     private val upperBounds = floatArrayOf(0.65f, 0.75f, 0.85f, 0.95f)

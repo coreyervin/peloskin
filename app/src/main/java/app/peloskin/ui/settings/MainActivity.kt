@@ -511,7 +511,8 @@ class MainActivity : ComponentActivity() {
                             Spacer(Modifier.width(12.dp))
                             Text(m.name, color = Ink, style = bodyStyle, modifier = Modifier.weight(1f))
                             if (current) Text("Paired", color = Accent, style = smallStyle, modifier = Modifier.padding(end = 12.dp))
-                            SignalBars(m.rssi)
+                            val rssi = m.rssi
+                            if (rssi == null) Text("Connected now", color = Muted, style = smallStyle) else SignalBars(rssi)
                         }
                     }
                 }
