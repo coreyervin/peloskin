@@ -69,4 +69,11 @@ class RideStreamTest {
     @Test fun oldDetailJsonStillReads() {
         assertFalse(RideDetailJson.decode("""{"startedAt":1,"stepSec":5,"power":[100]}""")!!.hasStreams)
     }
+
+    @Test fun checkpointKeepsDemoFlag() {
+        val a = RideTracker()
+        for (s in 0..70) a.onSample(s * 1000L, BikeSample(200f, 80f, 40f, 18f))
+        assertTrue(CheckpointJson.decode(CheckpointJson.encode(a.checkpoint(70_000L, Boot, demo = true)!!))!!.demo)
+        assertFalse(CheckpointJson.decode(CheckpointJson.encode(a.checkpoint(70_000L, Boot)!!))!!.demo)
+    }
 }

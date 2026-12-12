@@ -224,6 +224,11 @@ class StravaTest {
         assertEquals(UploadResult.Done(456), c2.check("rider-1", 5))
     }
 
+    @Test fun duplicateWithActivityLinkCountsAsDone() {
+        val c = client(FakeHttp(upload(5, error = "x.fit duplicate of <a href='/activities/789'>789</a>")), FakeLinks(fresh))
+        assertEquals(UploadResult.Done(789), c.upload("rider-1", fit, "x.fit", StravaVisibility.Everyone))
+    }
+
     @Test fun processingReturnsUploadId() {
         val c = client(FakeHttp(upload(77)), FakeLinks(fresh))
         assertEquals(UploadResult.Processing(77), c.upload("rider-1", fit, "x.fit", StravaVisibility.Everyone))
@@ -267,7 +272,8 @@ class StravaTest {
         val req = http.sent.single()
         assertEquals("https://www.strava.com/oauth/revoke", req.url)
         assertNotNull(req.headers["Authorization"]?.takeIf { it.startsWith("Basic ") })
-        assertEquals("access-1", req.form["token"])
+        // The refresh token, which doesn't expire, revokes the whole grant.
+        assertEquals("refresh-1", req.form["token"])
     }
 
     // ----------------------------------------------------------------- queue

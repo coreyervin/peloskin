@@ -141,7 +141,8 @@ class StravaClient(
         try {
             val a = app() ?: return
             val basic = Base64.getEncoder().encodeToString("${a.clientId}:${a.clientSecret}".toByteArray())
-            http.send(HttpRequest("POST", hosts.revoke, mapOf("Authorization" to "Basic $basic"), mapOf("token" to link.accessToken)))
+            // The refresh token doesn't expire, and revoking it revokes the whole grant.
+            http.send(HttpRequest("POST", hosts.revoke, mapOf("Authorization" to "Basic $basic"), mapOf("token" to link.refreshToken)))
         } catch (e: IOException) {
             // Offline: Strava keeps the grant until the rider removes it there.
         } finally {
@@ -216,7 +217,7 @@ class StravaClient(
             ?: return UploadResult.Failed("Strava sent something PeloSkin couldn't read", retry = true)
         val error = o.optString("error").takeIf { !o.isNull("error") && it.isNotBlank() }
         if (error != null) {
-            Duplicate.find(error)?.let { return UploadResult.Done(it.groupValues[1].toLong()) }
+            Duplicate.find(plain(error))?.let { return UploadResult.Done(it.groupValues[1].toLong()) }
             if ("deleted" in error) return UploadResult.Failed("Deleted on Strava", retry = false)
             return UploadResult.Failed(plain(error), retry = false)
         }
@@ -251,7 +252,8 @@ class StravaClient(
 
         private const val RefreshMarginSec = 300
         private val NoInternet = UploadResult.Failed("No internet", retry = true)
-        private val Duplicate = Regex("duplicate of activity (\\d+)")
+        // "x.fit duplicate of activity 123", sometimes with the id as a link.
+        private val Duplicate = Regex("duplicate of (?:activity )?(\\d+)")
     }
 }
 

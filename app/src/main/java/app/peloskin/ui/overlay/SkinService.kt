@@ -137,10 +137,12 @@ class SkinService : LifecycleService(), SavedStateRegistryOwner {
         // much time has passed or the tablet rebooted, save it as a finished ride instead.
         SettingsStore.loadCheckpoint()?.let { saved ->
             if (tracker.resume(saved, SystemClock.elapsedRealtime(), bootId())) {
+                rideIsDemo = saved.demo
                 ride.value = tracker.snapshot
             } else {
                 val rider = SettingsStore.settings.value.active
-                RideTracker.summaryOf(saved, rider.ftp, rider.maxHr)
+                // A demo ride is made up: never save it as a real ride (or send it to Strava).
+                if (!saved.demo) RideTracker.summaryOf(saved, rider.ftp, rider.maxHr)
                     ?.let { (ride, detail) -> SettingsStore.recordRide(ride, detail) }
                 SettingsStore.saveCheckpoint(null)
             }
@@ -253,7 +255,7 @@ class SkinService : LifecycleService(), SavedStateRegistryOwner {
         }
     }
 
-    private fun saveCheckpoint(now: Long) = SettingsStore.saveCheckpoint(tracker.checkpoint(now, bootId()))
+    private fun saveCheckpoint(now: Long) = SettingsStore.saveCheckpoint(tracker.checkpoint(now, bootId(), rideIsDemo))
 
     /** Ends the ride now: it's saved and its summary comes up, and the skin keeps running. */
     private fun endRide() {

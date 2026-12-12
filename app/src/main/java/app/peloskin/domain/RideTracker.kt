@@ -109,6 +109,8 @@ class RideCheckpoint(
     /** Cadence and speed for each whole second. */
     val cadence: IntArray = IntArray(0),
     val speedMph: FloatArray = FloatArray(0),
+    /** A made-up demo ride, which must never be saved as a real one. */
+    val demo: Boolean = false,
 )
 
 /**
@@ -353,7 +355,7 @@ class RideTracker(
      * `now` is the monotonic clock and [bootId] identifies the current boot; together they
      * let [resume] reject a checkpoint from before a reboot.
      */
-    fun checkpoint(now: Long, bootId: Int): RideCheckpoint? {
+    fun checkpoint(now: Long, bootId: Int, demo: Boolean = false): RideCheckpoint? {
         if (!snapshot.riding) return null
         return RideCheckpoint(
             bootId = bootId, savedAt = now, startedAt = startedAt, lastPedalAt = lastPedalAt,
@@ -364,7 +366,7 @@ class RideTracker(
             seconds = seconds, best20 = best20, ring = ring.copyOf(),
             efforts = efforts.copyOf(), watts = watts.toArray(), pedaled = pedaled.toArray(),
             partialPedaled = partialPedaled, heartRate = heartRates.toArray(),
-            cadence = cadences.toArray(), speedMph = speeds.toArray(),
+            cadence = cadences.toArray(), speedMph = speeds.toArray(), demo = demo,
         )
     }
 

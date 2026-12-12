@@ -111,7 +111,7 @@ object StravaSync {
                 recent[f.ride.startedAt] = f
                 setStatus(f.ride.startedAt, UploadStatus.Uploading)
                 synchronized(lock) { queue = UploadQueue.add(queue, QueuedUpload(f.profileId, f.ride.startedAt)) }
-                save()
+                scope.launch { save() }
                 kick()
             }
         }
@@ -205,6 +205,8 @@ object StravaSync {
         _status.value = _status.value + (startedAt to s)
     }
 
+    /** Writes the queue as it is now. One write at a time, so an older copy can't land last. */
+    @Synchronized
     private fun save() {
         val text = synchronized(lock) { UploadQueueJson.encode(queue) }
         val atomic = AtomicFile(file)

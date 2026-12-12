@@ -1,6 +1,7 @@
 package app.peloskin.ui.settings
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -46,6 +47,14 @@ class StravaSignIn : ComponentActivity() {
 
             @Deprecated("Used before Android 7")
             override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = handle(profileId, Uri.parse(url))
+
+            // In case a redirect slips past the checks above, catch it before it tries to load.
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                if (url.startsWith(StravaClient.Redirect)) {
+                    view.stopLoading()
+                    handle(profileId, Uri.parse(url))
+                }
+            }
         }
         setContentView(web)
         web.loadUrl(StravaSync.client().authorizeUrl(state))

@@ -35,6 +35,7 @@ object CheckpointJson {
         put("heartRate", JSONArray(c.heartRate.toList()))
         put("cadence", JSONArray(c.cadence.toList()))
         put("speed", JSONArray(c.speedMph.map { (it * 100).roundToInt() / 100.0 }))
+        if (c.demo) put("demo", true)
     }.toString()
 
     /** @return null if the text isn't a checkpoint. */
@@ -74,6 +75,7 @@ object CheckpointJson {
             heartRate = o.optJSONArray("heartRate")?.let { a -> IntArray(a.length()) { a.getInt(it) } } ?: IntArray(0),
             cadence = o.optJSONArray("cadence")?.let { a -> IntArray(a.length()) { a.getInt(it) } } ?: IntArray(0),
             speedMph = o.optJSONArray("speed")?.let { a -> FloatArray(a.length()) { a.getDouble(it).toFloat() } } ?: FloatArray(0),
+            demo = o.optBoolean("demo", false),
         )
     } catch (e: Exception) {
         null
