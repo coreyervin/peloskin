@@ -1,7 +1,13 @@
 package app.peloskin
 
 import app.peloskin.data.store.SettingsJson
+import app.peloskin.data.strava.Http
+import app.peloskin.data.strava.HttpRequest
+import app.peloskin.data.strava.HttpResponse
 import app.peloskin.data.strava.StravaApp
+import app.peloskin.data.strava.StravaClient
+import app.peloskin.data.strava.StravaHosts
+import app.peloskin.data.strava.StravaLinks
 import app.peloskin.data.strava.StravaLink
 import app.peloskin.data.strava.StravaStoreJson
 import app.peloskin.domain.Profile
@@ -12,8 +18,11 @@ import app.peloskin.domain.StravaPrefs
 import app.peloskin.domain.StravaRules
 import app.peloskin.domain.StravaVisibility
 import app.peloskin.domain.UploadDecision
+import app.peloskin.domain.UploadResult
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,5 +88,180 @@ class StravaTest {
         assertEquals(app to links, StravaStoreJson.decode(StravaStoreJson.encode(app, links)))
         assertEquals(null to emptyMap<String, StravaLink>(), StravaStoreJson.decode(""))
         assertNull(StravaStoreJson.decode(StravaStoreJson.encode(null, emptyMap())).first)
+    }
+
+    // ---------------------------------------------------------------- client
+
+    /** Replays canned responses in order and remembers every request. */
+    private class FakeHttp(vararg replies: Any) : Http {
+        val queue = ArrayDeque(replies.toList())
+        val sent = mutableListOf<HttpRequest>()
+        override fun send(req: HttpRequest): HttpResponse {
+            sent += req
+            return when (val r = queue.removeFirst()) {
+                is IOException -> throw r
+                is HttpResponse -> r
+                else -> error("bad reply")
+            }
+        }
+    }
+
+    private class FakeLinks(initial: StravaLink?) : StravaLinks {
+        val map = mutableMapOf<String, StravaLink>().apply { initial?.let { put("rider-1", it) } }
+        val saves = mutableListOf<StravaLink?>()
+        override fun get(profileId: String) = map[profileId]
+        override fun set(profileId: String, link: StravaLink?) {
+            saves += link
+            if (link == null) map.remove(profileId) else map[profileId] = link
+        }
+    }
+
+    private val now = 1_765_000_000L
+    private val fresh = StravaLink("Ann Rider", "access-1", "refresh-1", now + 6 * 3600)
+    private fun client(http: Http, links: StravaLinks) =
+        StravaClient(http, { StravaApp("12345", "test-secret") }, { now }, links, StravaHosts.Real)
+
+    private fun tokens(access: String, refresh: String, athlete: Boolean = false) = HttpResponse(
+        200,
+        """{"token_type":"Bearer","access_token":"$access","refresh_token":"$refresh","expires_at":${now + 21600},"expires_in":21600""" +
+            (if (athlete) ""","athlete":{"id":1,"firstname":"Ann","lastname":"Rider"}""" else "") + "}",
+    )
+
+    private fun upload(id: Long, error: String? = null, activity: Long? = null) = HttpResponse(
+        201,
+        """{"id":$id,"id_str":"$id","external_id":"x.fit","error":${error?.let { "\"$it\"" } ?: "null"},""" +
+            """"status":"Your activity is still being processed.","activity_id":${activity ?: "null"}}""",
+    )
+
+    private val fit = byteArrayOf(14, 0x20)
+
+    @Test fun exchangeSendsSecretAndReadsAthlete() {
+        val http = FakeHttp(tokens("a", "r", athlete = true))
+        val link = client(http, FakeLinks(null)).exchange("the-code", "read,activity:write")
+        assertEquals(StravaLink("Ann Rider", "a", "r", now + 21600), link)
+        val req = http.sent.single()
+        assertEquals("POST", req.method)
+        assertEquals("https://www.strava.com/oauth/token", req.url)
+        assertEquals("12345", req.form["client_id"])
+        assertEquals("test-secret", req.form["client_secret"])
+        assertEquals("the-code", req.form["code"])
+        assertEquals("authorization_code", req.form["grant_type"])
+    }
+
+    @Test fun missingWriteScopeRejected() {
+        val http = FakeHttp()
+        assertNull(client(http, FakeLinks(null)).exchange("c", grantedScope = "read"))
+        assertTrue(http.sent.isEmpty())
+    }
+
+    @Test fun authorizeUrlAsksForUploadPermission() {
+        val url = client(FakeHttp(), FakeLinks(null)).authorizeUrl("s123")
+        assertTrue(url.startsWith("https://www.strava.com/oauth/authorize?"))
+        for (part in listOf("client_id=12345", "response_type=code", "approval_prompt=force", "state=s123",
+            "scope=activity%3Awrite%2Cread", "redirect_uri=http%3A%2F%2Flocalhost%2Fpeloskin")) {
+            assertTrue(part, url.contains(part))
+        }
+    }
+
+    @Test fun refreshSavesBeforeUse() {
+        val links = FakeLinks(fresh.copy(expiresAt = now + 60))
+        val replies = FakeHttp(tokens("access-2", "refresh-2"), upload(77))
+        var savedBeforeUpload = false
+        val http = Http { req ->
+            if (req.url.endsWith("/uploads")) savedBeforeUpload = links.map["rider-1"]?.refreshToken == "refresh-2"
+            replies.send(req)
+        }
+        assertEquals(UploadResult.Processing(77), client(http, links).upload("rider-1", fit, "x.fit", StravaVisibility.Everyone))
+        assertTrue(savedBeforeUpload)
+        assertEquals("refresh_token", replies.sent[0].form["grant_type"])
+        assertEquals("refresh-1", replies.sent[0].form["refresh_token"])
+        assertEquals("Bearer access-2", replies.sent[1].headers["Authorization"])
+        assertEquals("Ann Rider", links.map["rider-1"]!!.athleteName)
+    }
+
+    @Test fun secondCallUsesRotatedToken() {
+        val links = FakeLinks(fresh.copy(expiresAt = now + 60))
+        val http = FakeHttp(tokens("access-2", "refresh-2"), upload(77), upload(77, activity = 900))
+        val c = client(http, links)
+        c.upload("rider-1", fit, "x.fit", StravaVisibility.Everyone)
+        assertEquals(UploadResult.Done(900), c.check("rider-1", 77))
+        assertEquals(3, http.sent.size)
+        assertEquals("Bearer access-2", http.sent[2].headers["Authorization"])
+        assertEquals("https://www.strava.com/api/v3/uploads/77", http.sent[2].url)
+    }
+
+    @Test fun uploadSendsFitAsTrainerRide() {
+        val http = FakeHttp(upload(5), upload(6))
+        val c = client(http, FakeLinks(fresh))
+        c.upload("rider-1", fit, "peloskin-rider-1-1000.fit", StravaVisibility.OnlyMe)
+        val req = http.sent[0]
+        assertEquals("https://www.strava.com/api/v3/uploads", req.url)
+        assertEquals("Bearer access-1", req.headers["Authorization"])
+        assertEquals("fit", req.form["data_type"])
+        assertEquals("1", req.form["trainer"])
+        assertEquals("Ride", req.form["sport_type"])
+        assertEquals("peloskin-rider-1-1000.fit", req.form["external_id"])
+        assertEquals("Recorded with PeloSkin", req.form["description"])
+        assertEquals("only_me", req.form["visibility"])
+        assertNull(req.form["name"])
+        assertEquals("peloskin-rider-1-1000.fit", req.file!!.first)
+        assertTrue(req.file!!.second.contentEquals(fit))
+
+        c.upload("rider-1", fit, "y.fit", StravaVisibility.Everyone)
+        assertNull(http.sent[1].form["visibility"])
+        assertTrue(http.sent.none { it.url.contains("access-1") })
+    }
+
+    @Test fun duplicateCountsAsDone() {
+        val c = client(FakeHttp(upload(5, error = "peloskin-x.fit duplicate of activity 123")), FakeLinks(fresh))
+        assertEquals(UploadResult.Done(123), c.upload("rider-1", fit, "x.fit", StravaVisibility.Everyone))
+        val c2 = client(FakeHttp(HttpResponse(200, upload(5, error = "x.fit duplicate of activity 456").body)), FakeLinks(fresh))
+        assertEquals(UploadResult.Done(456), c2.check("rider-1", 5))
+    }
+
+    @Test fun processingReturnsUploadId() {
+        val c = client(FakeHttp(upload(77)), FakeLinks(fresh))
+        assertEquals(UploadResult.Processing(77), c.upload("rider-1", fit, "x.fit", StravaVisibility.Everyone))
+    }
+
+    @Test fun deletedOnStravaIsPermanent() {
+        val c = client(FakeHttp(HttpResponse(200, upload(5, error = "The created activity has been deleted.").body)), FakeLinks(fresh))
+        assertEquals(UploadResult.Failed("Deleted on Strava", retry = false), c.check("rider-1", 5))
+    }
+
+    @Test fun retryableErrors() {
+        for (reply in listOf(HttpResponse(429, "{}"), HttpResponse(503, "oops"), IOException("no route"))) {
+            val r = client(FakeHttp(reply), FakeLinks(fresh)).upload("rider-1", fit, "x.fit", StravaVisibility.Everyone)
+            assertTrue("$reply -> $r", r is UploadResult.Failed && r.retry)
+        }
+        val r = client(FakeHttp(HttpResponse(400, """{"message":"Bad Request","errors":[{"field":"file"}]}""")), FakeLinks(fresh))
+            .upload("rider-1", fit, "x.fit", StravaVisibility.Everyone)
+        assertTrue("$r", r is UploadResult.Failed && !r.retry)
+    }
+
+    @Test fun revokedTokenIsUnauthorized() {
+        val links = FakeLinks(fresh)
+        val http = FakeHttp(HttpResponse(401, """{"message":"Authorization Error"}"""), HttpResponse(400, """{"message":"Bad Request"}"""))
+        assertEquals(UploadResult.Unauthorized, client(http, links).upload("rider-1", fit, "x.fit", StravaVisibility.Everyone))
+        assertNull(links.get("rider-1"))
+        assertEquals("refresh_token", http.sent[1].form["grant_type"])
+    }
+
+    @Test fun expiredAccessTokenIsRefreshedOnce() {
+        val links = FakeLinks(fresh)
+        val http = FakeHttp(HttpResponse(401, "{}"), tokens("access-2", "refresh-2"), upload(8))
+        assertEquals(UploadResult.Processing(8), client(http, links).upload("rider-1", fit, "x.fit", StravaVisibility.Everyone))
+        assertEquals("Bearer access-2", http.sent[2].headers["Authorization"])
+    }
+
+    @Test fun revokeAlwaysClearsTheLink() {
+        val links = FakeLinks(fresh)
+        val http = FakeHttp(IOException("offline"))
+        client(http, links).revoke("rider-1")
+        assertNull(links.get("rider-1"))
+        val req = http.sent.single()
+        assertEquals("https://www.strava.com/oauth/revoke", req.url)
+        assertNotNull(req.headers["Authorization"]?.takeIf { it.startsWith("Basic ") })
+        assertEquals("access-1", req.form["token"])
     }
 }

@@ -46,7 +46,7 @@ object StravaStoreJson {
  * settings, they're never copied to the backup in shared storage, so a secret or token can't
  * leak from there; after a reinstall each rider connects again.
  */
-object StravaStore {
+object StravaStore : StravaLinks {
     private const val Tag = "PeloSkin"
 
     private lateinit var file: File
@@ -67,6 +67,9 @@ object StravaStore {
     }
 
     fun link(profileId: String): StravaLink? = _links.value[profileId]
+
+    override fun get(profileId: String): StravaLink? = link(profileId)
+    override fun set(profileId: String, link: StravaLink?) = setLink(profileId, link)
 
     @Synchronized
     fun setApp(app: StravaApp?) {
