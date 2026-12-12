@@ -4,6 +4,7 @@ import app.peloskin.domain.PersonalRecords
 import app.peloskin.domain.RideCheckpoint
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /** JSON form of an in-progress ride, kept in the app's own storage. */
 object CheckpointJson {
@@ -32,6 +33,8 @@ object CheckpointJson {
         put("pedaled", c.pedaled.joinToString("") { if (it) "1" else "0" })
         put("partialPedaled", c.partialPedaled)
         put("heartRate", JSONArray(c.heartRate.toList()))
+        put("cadence", JSONArray(c.cadence.toList()))
+        put("speed", JSONArray(c.speedMph.map { (it * 100).roundToInt() / 100.0 }))
     }.toString()
 
     /** @return null if the text isn't a checkpoint. */
@@ -69,6 +72,8 @@ object CheckpointJson {
             pedaled = o.optString("pedaled").let { str -> BooleanArray(str.length) { str[it] == '1' } },
             partialPedaled = o.optBoolean("partialPedaled", false),
             heartRate = o.optJSONArray("heartRate")?.let { a -> IntArray(a.length()) { a.getInt(it) } } ?: IntArray(0),
+            cadence = o.optJSONArray("cadence")?.let { a -> IntArray(a.length()) { a.getInt(it) } } ?: IntArray(0),
+            speedMph = o.optJSONArray("speed")?.let { a -> FloatArray(a.length()) { a.getDouble(it).toFloat() } } ?: FloatArray(0),
         )
     } catch (e: Exception) {
         null

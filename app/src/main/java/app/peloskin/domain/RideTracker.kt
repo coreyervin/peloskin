@@ -2,6 +2,7 @@ package app.peloskin.domain
 
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /** What the skin draws, recomputed on every sample. */
 data class RideSnapshot(
@@ -62,7 +63,18 @@ data class RideSummary(
  * The bulky part of a ride, kept in its own file: average output for each 5 seconds, and
  * heart rate for every second (0 where there was no reading), for the graph and for export.
  */
-data class RideDetail(val startedAt: Long, val powerEvery5s: List<Int>, val heartRate: List<Int> = emptyList()) {
+data class RideDetail(
+    val startedAt: Long,
+    val powerEvery5s: List<Int>,
+    val heartRate: List<Int> = emptyList(),
+    /** Watts, rpm and mph for each second of the ride, for export. Empty for rides saved before 0.8. */
+    val watts: List<Int> = emptyList(),
+    val cadence: List<Int> = emptyList(),
+    val speedMph: List<Float> = emptyList(),
+) {
+    /** Whether the ride has the per-second data a Strava upload needs. */
+    val hasStreams: Boolean get() = watts.isNotEmpty()
+
     /** Average heart rate for each 5 seconds that had a reading, 0 for ones that didn't. */
     val heartRateEvery5s: List<Int>
         get() = (0 until heartRate.size / StepSec).map { b ->
@@ -94,6 +106,9 @@ class RideCheckpoint(
     val partialPedaled: Boolean = false,
     /** Heart rate for each whole second, 0 where there was no reading. */
     val heartRate: IntArray = IntArray(0),
+    /** Cadence and speed for each whole second. */
+    val cadence: IntArray = IntArray(0),
+    val speedMph: FloatArray = FloatArray(0),
 )
 
 /**
@@ -149,6 +164,10 @@ class RideTracker(
     private val pedaled = BoolList()
     private var partialPedaled = false
     private var waitForStop = false
+
+    // Cadence and speed for each whole second, from the latest sample.
+    private val cadences = IntList()
+    private val speeds = FloatList()
 
     // Heart rate for each whole second, from whatever the monitor last said.
     private val heartRates = IntList()
@@ -214,6 +233,8 @@ class RideTracker(
                 watts += (e - ring[(seconds - 1) % ring.size]).toInt()
                 pedaled += partialPedaled || pedaling
                 partialPedaled = false
+                cadences += cadence.roundToInt()
+                speeds += speed
                 val bpm = heartRate ?: 0
                 heartRates += bpm
                 if (bpm > 0) { hrSum += bpm; hrCount++; hrMax = maxOf(hrMax, bpm); countHrZone(bpm) }
@@ -294,6 +315,7 @@ class RideTracker(
             val (summary, detail) = build(
                 startedAt, elapsedAtLastPedal, moving, powerSum, cadenceSum, resistanceSum, energyJ, distanceMi,
                 efforts, watts.toArray(), pedaled.toArray(), ftp(), heartRates.toArray(), maxHr(),
+                cadences.toArray(), speeds.toArray(),
             )
             onRideFinished(summary, detail)
         }
@@ -315,6 +337,8 @@ class RideTracker(
         pedaled.clear()
         partialPedaled = false
         heartRates.clear()
+        cadences.clear()
+        speeds.clear()
         hrSum = 0; hrCount = 0; hrMax = 0
         hrZoneSec.fill(0)
         snapshot = RideSnapshot(riding = true)
@@ -340,6 +364,7 @@ class RideTracker(
             seconds = seconds, best20 = best20, ring = ring.copyOf(),
             efforts = efforts.copyOf(), watts = watts.toArray(), pedaled = pedaled.toArray(),
             partialPedaled = partialPedaled, heartRate = heartRates.toArray(),
+            cadence = cadences.toArray(), speedMph = speeds.toArray(),
         )
     }
 
@@ -367,6 +392,8 @@ class RideTracker(
         pedaled.clear(); pedaled.addAll(c.pedaled)
         partialPedaled = c.partialPedaled
         heartRates.clear(); heartRates.addAll(c.heartRate)
+        cadences.clear(); cadences.addAll(c.cadence)
+        speeds.clear(); speeds.addAll(c.speedMph)
         val beats = c.heartRate.filter { it > 0 }
         hrSum = beats.sumOf { it.toLong() }; hrCount = beats.size; hrMax = beats.maxOrNull() ?: 0
         hrZoneSec.fill(0)
@@ -403,6 +430,7 @@ class RideTracker(
             return build(
                 c.startedAt, c.elapsedAtLastPedal, c.moving, c.powerSum, c.cadenceSum, c.resistanceSum,
                 c.energyJ, c.distanceMi, c.efforts, c.watts, c.pedaled, ftp, c.heartRate, maxHr,
+                c.cadence, c.speedMph,
             )
         }
 
@@ -411,6 +439,7 @@ class RideTracker(
             powerSum: Double, cadenceSum: Double, resistanceSum: Double, energyJ: Double, distanceMi: Double,
             efforts: DoubleArray, watts: IntArray, pedaled: BooleanArray, ftp: Int?,
             heartRate: IntArray = IntArray(0), maxHr: Int? = null,
+            cadence: IntArray = IntArray(0), speedMph: FloatArray = FloatArray(0),
         ): Pair<RideSummary, RideDetail> {
             fun avg(sum: Double) = if (moving > 0) (sum / moving).toInt() else 0
             // Everything after the last pedal stroke is the idle tail, not part of the ride.
@@ -456,7 +485,14 @@ class RideTracker(
                 heartRateZoneSeconds = hrZones,
                 maxHr = hrZones?.let { hrRider },
             )
-            return summary to RideDetail(startedAt, graph, if (beats.isEmpty()) emptyList() else hr.toList())
+            // Streams from before cadence and speed were kept are shorter; leave them out then.
+            val streams = cadence.size >= n && speedMph.size >= n
+            return summary to RideDetail(
+                startedAt, graph, if (beats.isEmpty()) emptyList() else hr.toList(),
+                watts = if (streams) watts.copyOf(n).toList() else emptyList(),
+                cadence = if (streams) cadence.copyOf(n).toList() else emptyList(),
+                speedMph = if (streams) speedMph.copyOf(n).toList() else emptyList(),
+            )
         }
 
         private fun effortsToMap(efforts: DoubleArray): Map<Int, Int> =
@@ -485,6 +521,21 @@ private class IntList {
     fun addAll(values: IntArray) = values.forEach { this += it }
     fun clear() { size = 0 }
     fun toArray(): IntArray = data.copyOf(size)
+}
+
+private class FloatList {
+    private var data = FloatArray(1024)
+    var size = 0
+        private set
+
+    operator fun plusAssign(v: Float) {
+        if (size == data.size) data = data.copyOf(size * 2)
+        data[size++] = v
+    }
+
+    fun addAll(values: FloatArray) = values.forEach { this += it }
+    fun clear() { size = 0 }
+    fun toArray(): FloatArray = data.copyOf(size)
 }
 
 private class BoolList {
