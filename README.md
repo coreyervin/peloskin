@@ -31,10 +31,10 @@ Netflix episode. Your output, heart rate, zones, records and history look the sa
   record of your riding across every app you use.
 - More than one person rides the bike, and each wants their own FTP, history and PRs.
 
-Everything runs on the bike itself. **PeloSkin doesn't send your numbers anywhere else.** It
-won't feed Zwift, a watch, or an app on another device. If you need your bike to act as a
-Bluetooth sensor for other devices, use [Grupetto](https://github.com/doudar/grupetto). That's
-what it's built for.
+Everything runs on the bike itself. The only thing that ever leaves it is a finished ride, to
+your own Strava account, if you connect one. PeloSkin won't feed Zwift, a watch, or an app on
+another device live. If you need your bike to act as a Bluetooth sensor for other devices, use
+[Grupetto](https://github.com/doudar/grupetto). That's what it's built for.
 
 ## Features
 
@@ -57,6 +57,7 @@ what it's built for.
 | **Riders** | Each rider has a name, a profile picture, and their own FTP, heart rate monitor, ride history and records. Their picture shows in the skin; tap it to switch rider, and PeloSkin connects to that rider's own heart rate monitor. |
 | **Workout complete** | When a ride ends you get Peloton's post-ride screen: a *Workout complete* bar, and a workout summary panel with the rider, medals for a new FTP or PRs, and the ride's totals, with the change since your last ride of the same length. **Workout details** opens the output graph, time in each power zone with its watt range, best efforts, and with a heart rate monitor the heart rate graph and time in each heart rate zone. Tap any past ride in settings to see it again. |
 | **Personal records** | Best 5-second, 1-minute, 5-minute and 20-minute output, plus best total output for each class length (20, 30, 45 minutes…). A gold banner calls out a new best the moment you set it. |
+| **Strava** | Connect each rider to their own Strava, and every ride goes up by itself when it ends: power, cadence, heart rate, speed and distance, second by second, as an indoor ride. Short spins can stay off Strava, and each rider picks who sees their rides. No internet? It waits and sends the ride later. |
 | **Automatic FTP** | Your FTP is 95% of your best 20-minute average. PeloSkin tracks it on every ride and raises your FTP when you beat it. Easy rides never lower it, and a lower retest is one tap away. |
 | **Lifetime totals** | Each rider's total rides, time, output, distance and calories, counting every ride ever saved. |
 | **Ride history** | Each rider's last 100 rides, each with its summary and graph. Older rides drop off the list but still count toward lifetime totals and records. |
@@ -173,9 +174,37 @@ can run at once, but Grupetto's own overlay will show as well.
   for the new rider's. While it's looking, heart rate shows `--`.
 - **Zones:** enter a max heart rate on the rider's card for the 5 heart rate zones (Peloton's:
   under 65%, 65–75%, 75–85%, 85–95% and over 95% of max). 220 minus your age is the usual estimate.
-- **Also using it in the Peloton app?** Many straps allow two connections at once (the Polar H10
-  does); others only one.
-- Heart rate is saved second by second with each ride, ready for exporting later.
+- **Also using it in the Peloton app?** Leave it connected there. PeloSkin shares the tablet's
+  existing connection to the strap, so both apps read it at once. When pairing, a strap the
+  Peloton app is using shows as *Connected now*.
+- Heart rate is saved second by second with each ride, and goes to Strava with it.
+
+### Strava
+
+PeloSkin uploads to Strava through a Strava API app of your own, so your sign-in never goes
+through anyone else's server.
+
+1. On a computer, go to [strava.com/settings/api](https://www.strava.com/settings/api) and create
+   an app. Any name and website will do; set **Authorization Callback Domain** to `localhost`.
+   Strava may ask for a subscription for API apps.
+2. In PeloSkin's settings, under *Skin settings → Strava app*, enter its **Client ID** and
+   **Client secret** and tap **Save**.
+3. On each rider's card, under *Strava*, tap **Connect Strava** and sign in. Leave *Upload your
+   activities* ticked.
+
+Then:
+
+- **Every ride goes up when it ends**, as an indoor ride named the way Strava names rides
+  ("Evening Ride"), with the note *Recorded with PeloSkin*. The *Workout complete* bar says
+  *Sending to Strava…*, then *On Strava*.
+- **Skip short rides** is on to start with, at 5 minutes; change the length with − and +, or turn
+  it off to send every ride.
+- **Who sees rides:** *Everyone* follows your Strava privacy settings; *Followers* or *Only me*
+  make the ride more private than that.
+- **Offline, or Strava down?** The ride waits and goes up when the connection is back.
+- **Disconnect** on the rider's card signs PeloSkin out of their Strava.
+- The client secret and sign-ins stay in PeloSkin's own storage on the tablet and aren't in the
+  backup file, so after a reinstall, enter the app again and reconnect each rider.
 
 ### Riders
 
@@ -226,10 +255,14 @@ signed with a different key.
 On a device that isn't a Peloton (an emulator, say), the settings screen offers a **Demo ride**
 switch that feeds PeloSkin a made-up interval ride. Demo rides never go into your history.
 
+Debug builds can also save a made-up ride and point Strava at a fake server on your computer;
+see [AGENTS.md](AGENTS.md#strava).
+
 Unit tests in `app/src/test` cover the ride math, best efforts, time in zones, the output graph,
 personal records, FTP rules, power zones, the speed curve, the resistance filter, checkpoints,
-riders and the settings format (including upgrading old files), backup merging, and how the
-feed falls back, reconnects and gives up. The Peloton sensor readers themselves need a real bike to test.
+riders and the settings format (including upgrading old files), backup merging, how the
+feed falls back, reconnects and gives up, the FIT files sent to Strava, the Strava client
+(sign-in, refreshing it, duplicates and errors) and the upload queue. The Peloton sensor readers themselves need a real bike to test.
 
 ## Project layout
 
@@ -242,7 +275,9 @@ app/src/main/java/app/peloskin/
 ├── data/
 │   ├── bike/            Bike model detection, the feed, and the reader interface
 │   │   └── gen1/        Gen 1 readers: Peloton's sensor service and its older sensor app
-│   └── store/           Settings, ride history, ride graphs, rider pictures, backup and checkpoint files
+│   ├── hr/              Bluetooth heart rate monitors
+│   ├── store/           Settings, ride history, ride graphs, rider pictures, backup and checkpoint files
+│   └── strava/          FIT files, the Strava client, sign-ins and the upload queue
 ├── ui/
 │   ├── overlay/         The skin (full and single-line) and its overlay service
 │   ├── summary/         The post-ride screen: workout complete bar, summary panel, details sheet
@@ -258,9 +293,10 @@ See [AGENTS.md](AGENTS.md) for how the Peloton sensor services work and how to a
 Check that the sensor cable is plugged into the back of the tablet, then restart the bike.
 PeloSkin keeps retrying on its own.
 
-**Can it send my numbers to Zwift, Strava, a watch, or the Peloton app?**
-No, and that's on purpose: PeloSkin only shows numbers on the bike's own screen. For
-broadcasting, use [Grupetto](https://github.com/doudar/grupetto).
+**Can it send my numbers to Zwift, a watch, or the Peloton app?**
+No, and that's on purpose: PeloSkin shows live numbers on the bike's own screen only. For
+broadcasting, use [Grupetto](https://github.com/doudar/grupetto). Finished rides can go to
+[Strava](#strava).
 
 **Does it need Grupetto?**
 No. PeloSkin reads the bike through Peloton's own sensor software on the tablet.
@@ -304,8 +340,8 @@ The backup in `Documents/PeloSkin` stays until you delete it.
 ## Disclaimer
 
 PeloSkin is an independent hobby project. It isn't affiliated with, endorsed by or supported by
-Peloton Interactive, Inc., Apple Inc., Google LLC or Netflix, Inc. "Peloton", "Apple Fitness+", "YouTube" and "Netflix" are trademarks of their
-owners and are used here only to describe compatibility. Unlocking your bike's tablet is at your
+Peloton Interactive, Inc., Strava, Inc., Apple Inc., Google LLC or Netflix, Inc. "Peloton", "Strava", "Apple Fitness+", "YouTube" and "Netflix" are trademarks of their
+owners and are used here only to describe compatibility. PeloSkin is compatible with Strava. Unlocking your bike's tablet is at your
 own risk. Ride at your own risk.
 
 ## License
