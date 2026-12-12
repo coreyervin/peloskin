@@ -126,10 +126,14 @@ object StravaSync {
     private suspend fun work() {
         while (true) {
             val now = System.currentTimeMillis()
+            var pruned = false
             val item = synchronized(lock) {
-                queue = UploadQueue.prune(queue, StravaStore.links.value.keys)
+                val kept = UploadQueue.prune(queue, StravaStore.links.value.keys)
+                pruned = kept.size != queue.size
+                queue = kept
                 UploadQueue.next(queue, now)
             }
+            if (pruned) save()
             if (item == null) {
                 val soonest = synchronized(lock) { queue.minOfOrNull { it.nextTryAt } }
                 if (soonest == null) wake.receive() else withTimeoutOrNull((soonest - now).coerceAtLeast(1_000)) { wake.receive() }
