@@ -10,6 +10,7 @@ import app.peloskin.data.strava.StravaHosts
 import app.peloskin.data.strava.StravaLinks
 import app.peloskin.data.strava.StravaLink
 import app.peloskin.data.strava.StravaStoreJson
+import app.peloskin.data.strava.UploadQueueJson
 import app.peloskin.domain.Profile
 import app.peloskin.domain.RideDetail
 import app.peloskin.domain.RideSummary
@@ -17,7 +18,9 @@ import app.peloskin.domain.Settings
 import app.peloskin.domain.StravaPrefs
 import app.peloskin.domain.StravaRules
 import app.peloskin.domain.StravaVisibility
+import app.peloskin.domain.QueuedUpload
 import app.peloskin.domain.UploadDecision
+import app.peloskin.domain.UploadQueue
 import app.peloskin.domain.UploadResult
 import java.io.IOException
 import org.junit.Assert.assertEquals
@@ -263,5 +266,60 @@ class StravaTest {
         assertEquals("https://www.strava.com/oauth/revoke", req.url)
         assertNotNull(req.headers["Authorization"]?.takeIf { it.startsWith("Basic ") })
         assertEquals("access-1", req.form["token"])
+    }
+
+    // ----------------------------------------------------------------- queue
+
+    private val item = QueuedUpload("rider-1", 1_000L)
+
+    @Test fun backoffGrows() {
+        var q: QueuedUpload = item
+        val waits = (1..5).map {
+            q = UploadQueue.after(q, UploadResult.Failed("No internet", retry = true), 10_000L)!!
+            q.nextTryAt - 10_000L
+        }
+        assertEquals(listOf(60_000L, 300_000L, 1_800_000L, 7_200_000L, 7_200_000L), waits)
+    }
+
+    @Test fun processingKeepsUploadId() {
+        val q = UploadQueue.after(item, UploadResult.Processing(77), 10_000L)!!
+        assertEquals(77L, q.uploadId)
+        assertEquals(70_000L, q.nextTryAt)
+    }
+
+    @Test fun doneAndPermanentFailuresRemove() {
+        assertNull(UploadQueue.after(item, UploadResult.Done(5), 0))
+        assertNull(UploadQueue.after(item, UploadResult.Failed("Bad file", retry = false), 0))
+    }
+
+    @Test fun unauthorizedRemoves() {
+        assertNull(UploadQueue.after(item, UploadResult.Unauthorized, 0))
+    }
+
+    @Test fun unlinkedRiderDropsItem() {
+        val items = listOf(item, QueuedUpload("rider-2", 2_000L))
+        assertEquals(listOf(item), UploadQueue.prune(items, setOf("rider-1")))
+    }
+
+    @Test fun queueDedupesAndCaps() {
+        assertEquals(1, UploadQueue.add(listOf(item), item.copy()).size)
+        var q = emptyList<QueuedUpload>()
+        for (i in 1..51) q = UploadQueue.add(q, QueuedUpload("rider-1", i.toLong()))
+        assertEquals(50, q.size)
+        assertTrue(q.none { it.startedAt == 1L })
+    }
+
+    @Test fun nextPicksEarliestDue() {
+        val a = QueuedUpload("rider-1", 1L, nextTryAt = 500L)
+        val b = QueuedUpload("rider-1", 2L, nextTryAt = 100L)
+        val later = QueuedUpload("rider-1", 3L, nextTryAt = 5_000L)
+        assertEquals(b, UploadQueue.next(listOf(a, b, later), now = 1_000L))
+        assertNull(UploadQueue.next(listOf(later), now = 1_000L))
+    }
+
+    @Test fun queueJsonRoundTrip() {
+        val items = listOf(item, QueuedUpload("rider-2", 2_000L, attempts = 3, uploadId = 77L, nextTryAt = 9_000L))
+        assertEquals(items, UploadQueueJson.decode(UploadQueueJson.encode(items)))
+        assertEquals(emptyList<QueuedUpload>(), UploadQueueJson.decode("not json"))
     }
 }

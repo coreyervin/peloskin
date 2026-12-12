@@ -8,6 +8,7 @@ import android.os.Environment
 import android.util.Log
 import androidx.core.util.AtomicFile
 import app.peloskin.data.strava.StravaStore
+import app.peloskin.data.strava.StravaSync
 import app.peloskin.domain.Ftp
 import app.peloskin.domain.FtpSource
 import app.peloskin.domain.HeartRateMonitor
@@ -114,6 +115,7 @@ object SettingsStore {
         _settings.value = local ?: Settings()
         RiderPhotos.init(appContext)
         StravaStore.init(appContext)
+        StravaSync.init(appContext)
         checkBackup()
     }
 
@@ -281,6 +283,7 @@ object SettingsStore {
         io.execute { saveDetail(f.profileId, detail) }
         PersonalRecords.banner(f.newFtp, f.newRecords)?.let(::showBanner)
         _lastFinished.value = f
+        StravaSync.rideSaved(f)
     }
 
     /** Shows a demo ride's summary without saving anything. */

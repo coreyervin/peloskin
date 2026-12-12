@@ -38,6 +38,7 @@ import app.peloskin.data.bike.FeedStatus
 import app.peloskin.data.hr.HeartRateLink
 import app.peloskin.data.store.FinishedRide
 import app.peloskin.data.store.SettingsStore
+import app.peloskin.data.strava.StravaSync
 import app.peloskin.domain.BikeSample
 import app.peloskin.domain.CompactEdge
 import app.peloskin.domain.PersonalRecords
@@ -119,6 +120,8 @@ class SkinService : LifecycleService(), SavedStateRegistryOwner {
         savedState.performRestore(null)
         super.onCreate()
         SettingsStore.init(this)
+        // Anything that didn't make it to Strava last time gets another go.
+        StravaSync.kick()
         windows = getSystemService(WINDOW_SERVICE) as WindowManager
 
         // startForegroundService() requires startForeground() even if we stop right away.
